@@ -52,6 +52,13 @@ foreach ($link in $links) {
 $config = Join-Path $env:APPDATA $AppName
 if (Test-Path -LiteralPath $config) { Remove-Item -LiteralPath $config -Recurse -Force }
 
+# Data kept by WebView2. Its processes can hold files for a moment after the app closes.
+$webview = Join-Path $env:LOCALAPPDATA $AppName
+for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $webview); $i++) {
+    if ($i -gt 0) { Start-Sleep -Milliseconds 500 }
+    Remove-Item -LiteralPath $webview -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 if (Test-Path $RegKey) { Remove-Item -Path $RegKey -Recurse -Force }
 
 if (Test-Path -LiteralPath $InstallDir) {
