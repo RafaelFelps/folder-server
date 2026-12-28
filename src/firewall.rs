@@ -3,18 +3,18 @@
 //! Reading the rules does not need administrator rights. Creating or removing rules does:
 //! for that an elevated PowerShell is started and Windows shows the UAC prompt.
 
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use base64::Engine;
 
 const GROUP: &str = "Folder Server";
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const ERROR_CANCELLED: i32 = 1223;
 
 /// An enabled inbound rule that applies to this program.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Rule {
     pub allow: bool,
     /// `None` means any port.
@@ -32,7 +32,7 @@ impl Rule {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     pub rules: Vec<Rule>,
 }
@@ -190,8 +190,9 @@ fn run_elevated(script: &str) -> Result<(), String> {
 fn powershell(script: &str) -> Command {
     let mut cmd = Command::new("powershell.exe");
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"])
-        .arg(encode(script))
-        .creation_flags(CREATE_NO_WINDOW);
+        .arg(encode(script));
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, CREATE_NO_WINDOW);
     cmd
 }
 
@@ -245,6 +246,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn check_runs_without_admin() {
         check(&exe_path()).expect("check");
         // A path that does not exist has no rules.

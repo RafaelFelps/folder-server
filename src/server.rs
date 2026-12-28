@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter};
+use std::io::{self, BufWriter, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,30 +10,16 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
+use flate2::Compression;
+use flate2::write::GzEncoder;
+use percent_encoding::percent_decode_str;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+
+use crate::page;
 
 const MAX_LOG: usize = 300;
 
-/// Characters that must be encoded inside a URL path segment.
-const SEGMENT: &AsciiSet = &CONTROLS
-    .add(b' ')
-    .add(b'"')
-    .add(b'#')
-    .add(b'%')
-    .add(b'<')
-    .add(b'>')
-    .add(b'?')
-    .add(b'`')
-    .add(b'{')
-    .add(b'}')
-    .add(b'/')
-    .add(b'\\')
-    .add(b'&')
-    .add(b'\'')
-    .add(b'+');
-
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct LogEntry {
     pub when: String,
     pub client: String,
@@ -281,8 +267,7 @@ fn serve(req: Request, root: &Path, raw_path: &str, decoded: &str, opts: Opts) -
             return respond(req, resp.boxed());
         }
         let html = listing(&target, decoded, opts.show_hidden, opts.allow_upload);
-        let resp = Response::from_string(html).with_header(header("Content-Type", "text/html; charset=utf-8"));
-        return respond(req, resp.boxed());
+        return respond_html(req, html);
     }
 
     match File::open(&target) {
@@ -337,11 +322,8 @@ fn is_hidden(name: &str, _meta: &fs::Metadata) -> bool {
     false
 }
 
-const FOLDER_ICON: &str = r##"<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="#d9a520" d="M2 6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></svg>"##;
-const FILE_ICON: &str = r#"<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M6 2.8h8l4 4v14.4H6z M14 2.8v4h4"/></svg>"#;
-
 fn listing(dir: &Path, url_path: &str, show_hidden: bool, allow_upload: bool) -> String {
-    let mut entries: Vec<(String, bool, u64)> = fs::read_dir(dir)
+    let mut entries: Vec<page::Entry> = fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
@@ -351,72 +333,13 @@ fn listing(dir: &Path, url_path: &str, show_hidden: bool, allow_upload: bool) ->
             if !show_hidden && is_hidden(&name, &meta) {
                 return None;
             }
-            Some((name, meta.is_dir(), meta.len()))
+            Some(page::Entry { name, is_dir: meta.is_dir(), size: meta.len(), modified: meta.modified().ok() })
         })
         .collect();
-    entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
-
-    let mut rows = String::new();
-    if url_path.trim_matches('/') != "" {
-        rows.push_str(r#"<tr><td><a class="dir" href="../">.. (parent folder)</a></td><td></td><td></td></tr>"#);
-    }
-    for (name, is_dir, size) in &entries {
-        let href = utf8_percent_encode(name, SEGMENT).to_string();
-        let shown = escape(name);
-        if *is_dir {
-            rows.push_str(&format!(
-                r#"<tr><td><a class="dir" href="{href}/">{FOLDER_ICON}{shown}</a></td><td></td><td></td></tr>"#
-            ));
-        } else {
-            rows.push_str(&format!(
-                r#"<tr><td><a href="{href}">{FILE_ICON}{shown}</a></td><td class="size">{}</td><td><a class="dl" href="{href}" download>Download</a></td></tr>"#,
-                human_size(*size)
-            ));
-        }
-    }
-    if entries.is_empty() {
-        rows.push_str(r#"<tr><td colspan="3" class="empty">Empty folder</td></tr>"#);
-    }
-
-    let title = escape(if url_path.is_empty() { "/" } else { url_path });
-    let upload = if allow_upload { UPLOAD_UI } else { "" };
-    format!(
-        r#"<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title}</title>
-<style>
-  :root {{ color-scheme: light dark; }}
-  body {{ font-family: system-ui, sans-serif; max-width: 900px; margin: 0 auto; padding: 16px; }}
-  h1 {{ font-size: 1.1rem; font-weight: 600; word-break: break-all; }}
-  table {{ width: 100%; border-collapse: collapse; }}
-  td {{ padding: 8px 6px; border-bottom: 1px solid rgba(128,128,128,.25); }}
-  td:first-child {{ word-break: break-all; }}
-  a {{ text-decoration: none; color: inherit; }}
-  a:hover {{ text-decoration: underline; }}
-  a.dir {{ font-weight: 600; }}
-  .ic {{ width: 18px; height: 18px; vertical-align: -3px; margin-right: 8px; opacity: .85; }}
-  .size {{ text-align: right; white-space: nowrap; opacity: .7; font-variant-numeric: tabular-nums; }}
-  .dl {{ font-size: .85rem; padding: 2px 8px; border: 1px solid rgba(128,128,128,.4); border-radius: 5px; white-space: nowrap; }}
-  .empty {{ opacity: .6; text-align: center; }}
-</style></head>
-<body><h1>{title}</h1>{upload}<table>{rows}</table></body></html>"#
-    )
-}
-
-fn human_size(n: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = n as f64;
-    let mut i = 0;
-    while v >= 1024.0 && i < UNITS.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    if i == 0 { format!("{n} B") } else { format!("{v:.1} {}", UNITS[i]) }
-}
-
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    entries.sort_by(|a, b| {
+        b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    page::render(url_path, entries, allow_upload)
 }
 
 fn header(name: &str, value: &str) -> Header {
@@ -430,76 +353,33 @@ fn text(code: u16, msg: &str) -> tiny_http::ResponseBox {
         .boxed()
 }
 
+/// Sends a page, compressed when the browser accepts it: folders with many files make long pages.
+fn respond_html(req: Request, html: String) -> u16 {
+    let gzip = req.headers().iter().any(|h| h.field.equiv("Accept-Encoding") && h.value.as_str().contains("gzip"));
+    let html_type = header("Content-Type", "text/html; charset=utf-8");
+    if gzip {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        if let Ok(data) = encoder.write_all(html.as_bytes()).and_then(|_| encoder.finish()) {
+            let resp = Response::from_data(data)
+                .with_header(html_type)
+                .with_header(header("Content-Encoding", "gzip"))
+                .with_header(header("Vary", "Accept-Encoding"));
+            return respond(req, resp.boxed());
+        }
+    }
+    respond(req, Response::from_string(html).with_header(html_type).boxed())
+}
+
 fn respond(req: Request, resp: tiny_http::ResponseBox) -> u16 {
     let code = resp.status_code().0;
     let _ = req.respond(resp);
     code
 }
 
-/// Upload area of the page: button, drag and drop, and per-file progress.
-const UPLOAD_UI: &str = r#"
-<style>
-  .up { border: 2px dashed rgba(128,128,128,.45); border-radius: 10px; padding: 14px; margin: 8px 0 16px;
-        display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  .up.over { border-color: #2ea043; background: rgba(46,160,67,.08); }
-  .btn { background: #2ea043; color: #fff; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-weight: 600; }
-  .hint { opacity: .7; }
-  #queue { width: 100%; }
-  .item { display: grid; grid-template-columns: 1fr 140px auto; gap: 10px; align-items: center; padding: 4px 0; font-size: .9rem; }
-  .item .n { word-break: break-all; }
-  .item progress { width: 140px; }
-  .item.err .s { color: #d03b3b; }
-  .item.ok .s { color: #2ea043; }
-</style>
-<div class="up" id="up">
-  <label class="btn">Upload files<input type="file" id="files" multiple hidden></label>
-  <span class="hint">or drag files here. They go into this folder.</span>
-  <div id="queue"></div>
-</div>
-<script>
-(() => {
-  const up = document.getElementById('up'), queue = document.getElementById('queue');
-  let busy = false, failed = false, waiting = [];
-  function add(files) {
-    for (const f of files) waiting.push(f);
-    if (!busy) next();
-  }
-  function next() {
-    const f = waiting.shift();
-    if (!f) { busy = false; if (!failed) setTimeout(() => location.reload(), 700); return; }
-    busy = true;
-    const row = document.createElement('div');
-    row.className = 'item';
-    row.innerHTML = '<span class="n"></span><progress max="100" value="0"></progress><span class="s">0%</span>';
-    row.querySelector('.n').textContent = f.name;
-    queue.appendChild(row);
-    const bar = row.querySelector('progress'), st = row.querySelector('.s');
-    const x = new XMLHttpRequest();
-    x.open('POST', location.pathname + '?upload=' + encodeURIComponent(f.name));
-    x.upload.onprogress = e => { if (e.lengthComputable) { const p = Math.floor(e.loaded / e.total * 100); bar.value = p; st.textContent = p + '%'; } };
-    x.onload = () => {
-      if (x.status === 201) {
-        bar.value = 100; row.classList.add('ok');
-        st.textContent = x.responseText === f.name ? 'Done' : 'Saved as ' + x.responseText;
-      } else { failed = true; row.classList.add('err'); st.textContent = 'Failed: ' + (x.responseText || ('error ' + x.status)); }
-      next();
-    };
-    x.onerror = () => { failed = true; row.classList.add('err'); st.textContent = 'Failed: connection lost'; next(); };
-    x.send(f);
-  }
-  document.getElementById('files').addEventListener('change', e => { add(e.target.files); e.target.value = ''; });
-  ['dragenter', 'dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); up.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t === 'drop' || !e.relatedTarget) up.classList.remove('over'); }));
-  document.addEventListener('drop', e => { if (e.dataTransfer && e.dataTransfer.files.length) add(e.dataTransfer.files); });
-  window.addEventListener('beforeunload', e => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
-})();
-</script>
-"#;
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
+    use std::io::Read;
 
     fn get(port: u16, raw_path: &str) -> (u16, String) {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
