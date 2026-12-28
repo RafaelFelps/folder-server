@@ -80,19 +80,7 @@ fn Page(folders: Vec<String>, entries: Vec<Entry>, allow_upload: bool) -> Elemen
                 }
             }
             section { class: "flex min-w-0 flex-col gap-3.5",
-                if entries.is_empty() {
-                    Empty {
-                        EmptyHeader {
-                            EmptyMedia { variant: EmptyMediaVariant::Icon,
-                                Icon { icon: IconType::FolderOpen }
-                            }
-                            EmptyTitle { "Empty folder" }
-                            if allow_upload {
-                                EmptyDescription { "Files you upload will show up here." }
-                            }
-                        }
-                    }
-                } else {
+                if !entries.is_empty() {
                     div { class: "relative",
                         span { class: "pointer-events-none absolute left-3 top-3.5 text-muted-foreground",
                             Icon { icon: IconType::Search, class: "size-4" }
@@ -106,19 +94,61 @@ fn Page(folders: Vec<String>, entries: Vec<Entry>, allow_upload: bool) -> Elemen
                             aria_label: "Filter files",
                         }
                     }
-                    Card { class: "gap-0 overflow-hidden py-0",
-                        ul { id: "entries", class: "divide-y",
-                            for entry in entries {
-                                EntryRow { entry }
+                }
+                if !folders.is_empty() || !entries.is_empty() {
+                    Card { class: "gap-0 divide-y overflow-hidden py-0",
+                        // Outside the list, so the filter never hides it.
+                        if !folders.is_empty() {
+                            div { ParentRow {} }
+                        }
+                        if !entries.is_empty() {
+                            div {
+                                ul { id: "entries", class: "divide-y",
+                                    for entry in entries.clone() {
+                                        EntryRow { entry }
+                                    }
+                                }
+                                p {
+                                    id: "no-match",
+                                    hidden: true,
+                                    class: "p-8 text-center text-sm text-muted-foreground",
+                                    "No files match this filter."
+                                }
                             }
                         }
-                        p {
-                            id: "no-match",
-                            hidden: true,
-                            class: "p-8 text-center text-sm text-muted-foreground",
-                            "No files match this filter."
+                    }
+                }
+                if entries.is_empty() {
+                    Empty {
+                        EmptyHeader {
+                            EmptyMedia { variant: EmptyMediaVariant::Icon,
+                                Icon { icon: IconType::FolderOpen }
+                            }
+                            EmptyTitle { "Empty folder" }
+                            if allow_upload {
+                                EmptyDescription { "Files you upload will show up here." }
+                            }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// First row of every folder but the root: goes up one folder.
+#[component]
+fn ParentRow() -> Element {
+    rsx! {
+        Item { size: ItemSize::Xs, class: "flex-nowrap gap-1 rounded-none py-1.5 pr-1.5 hover:bg-muted/50",
+            a { class: "flex min-w-0 flex-1 items-center gap-3 rounded-md py-1 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                href: "../",
+                ItemMedia { variant: ItemMediaVariant::Icon, class: "size-9 rounded-md border-0",
+                    Icon { icon: IconType::CornerLeftUp, class: "text-folder" }
+                }
+                ItemContent { class: "min-w-0 gap-0.5",
+                    ItemTitle { class: "text-[15px]", ".." }
+                    ItemDescription { class: "text-[13px]", "Parent folder" }
                 }
             }
         }
@@ -301,6 +331,15 @@ mod tests {
         assert!(html.contains("href=\"/one%20two/\""), "{html}");
         assert!(html.contains("<title>three - Folder Server</title>"));
         assert!(html.contains("1.5 KB") && html.contains("0 folders, 1 file"));
+    }
+
+    #[test]
+    fn goes_up_except_from_the_root() {
+        let up = "href=\"../\"";
+        assert!(!render("/", vec![file("a.txt")], false).contains(up));
+        let html = render("/sub/", vec![file("a.txt")], false);
+        assert!(html.find(up).unwrap() < html.find("./a.txt").unwrap());
+        assert!(render("/empty/", vec![], false).contains(up));
     }
 
     #[test]
