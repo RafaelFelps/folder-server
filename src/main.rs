@@ -26,9 +26,9 @@ fn main() {
         .with_menu(None)
         .with_disable_context_menu(true)
         .with_custom_head(format!("<style>{}</style>", ui::STYLESHEET));
-    // By default WebView2 keeps its data next to the executable. `uninstall.ps1` removes this folder.
-    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-        config = config.with_data_directory(std::path::PathBuf::from(base).join(APP_NAME));
+    // By default WebView2 keeps its data in a folder named after the executable, next to it.
+    if let Some(dir) = config::webview_dir() {
+        config = config.with_data_directory(dir);
     }
     LaunchBuilder::desktop().with_cfg(config).launch(app::App);
 }
