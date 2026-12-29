@@ -7,18 +7,22 @@
     permission only if such a rule exists), the shortcuts, the saved settings, the
     Settings > Apps entry and the installation folder.
 
+    The uninstaller made by Inno Setup runs it with -DataOnly, because it removes the entry and
+    the folder by itself.
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Folder Server\uninstall.ps1"
 #>
 param(
-    [switch]$Quiet
+    [switch]$Quiet,
+    [switch]$DataOnly,
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Folder Server')
 )
 
 $ErrorActionPreference = 'Stop'
 
 $AppName = 'Folder Server'
 $RegKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FolderServer'
-$InstallDir = Join-Path $env:LOCALAPPDATA "Programs\$AppName"
 $InstalledExe = Join-Path $InstallDir 'folder-server.exe'
 
 Get-Process -Name 'folder-server' -ErrorAction SilentlyContinue |
@@ -58,6 +62,8 @@ for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $webview); $i++) {
     if ($i -gt 0) { Start-Sleep -Milliseconds 500 }
     Remove-Item -LiteralPath $webview -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+if ($DataOnly) { exit 0 }
 
 if (Test-Path $RegKey) { Remove-Item -Path $RegKey -Recurse -Force }
 

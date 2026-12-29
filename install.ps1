@@ -70,6 +70,10 @@ $version = (Get-Item $InstalledExe).VersionInfo.FileVersion
 $sizeKb = [int][Math]::Ceiling((Get-ChildItem $InstallDir -File | Measure-Object Length -Sum).Sum / 1KB)
 $uninstall = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\uninstall.ps1`""
 
+# Replace a copy installed by the setup program, which uses the same folder.
+if (Test-Path "${RegKey}_is1") { Remove-Item -Path "${RegKey}_is1" -Recurse -Force }
+Remove-Item -Path (Join-Path $InstallDir 'unins*.*') -Include 'unins???.exe', 'unins???.dat' -Force
+
 New-Item -Path $RegKey -Force | Out-Null
 $values = @{
     DisplayName     = $AppName

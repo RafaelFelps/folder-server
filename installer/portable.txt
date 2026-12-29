@@ -1,0 +1,5 @@
+This file makes Folder Server portable: settings and browser data are kept in the
+"data" folder next to folder-server.exe instead of in your Windows user profile.
+Keep it next to folder-server.exe. To remove the app, delete this folder.
+
+If you allowed a port in Windows Firewall, click "Remove rule" in the app first.
