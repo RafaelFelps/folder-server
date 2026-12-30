@@ -10,7 +10,9 @@ use icons::IconType;
 use tokio::sync::Notify;
 use tokio::task::spawn_blocking;
 
-use crate::firewall::{self, PortStatus};
+use crate::firewall;
+#[cfg(windows)]
+use crate::firewall::PortStatus;
 use crate::network::{Address, lan_addresses};
 use crate::server::{LogEntry, RunningServer, Shared};
 use crate::ui::*;
@@ -31,10 +33,12 @@ struct State {
     addresses: Signal<Vec<Address>>,
     error: Signal<Option<String>>,
     log: Signal<Vec<LogEntry>>,
+    #[cfg(windows)]
     firewall: Signal<FirewallState>,
     shared: Signal<Arc<Shared>>,
 }
 
+#[cfg(windows)]
 #[derive(Default)]
 struct FirewallState {
     /// Text of the operation in progress, if any.
@@ -44,6 +48,7 @@ struct FirewallState {
     message: Option<Result<String, String>>,
 }
 
+#[cfg(windows)]
 #[derive(Clone, Copy)]
 enum FirewallAction {
     Check,
@@ -95,6 +100,7 @@ impl State {
     }
 
     /// Runs a firewall operation in the background, then reads the rules again.
+    #[cfg(windows)]
     async fn run_firewall(mut self, action: FirewallAction) {
         const CHECKING: &str = "Checking the firewall...";
         if self.firewall.peek().busy.is_some() {
@@ -146,10 +152,12 @@ pub fn App() -> Element {
         addresses: use_signal(Vec::new),
         error: use_signal(|| None),
         log: use_signal(Vec::new),
+        #[cfg(windows)]
         firewall: use_signal(FirewallState::default),
         shared,
     };
 
+    #[cfg(windows)]
     use_future(move || state.run_firewall(FirewallAction::Check));
     // The server threads only signal that the log changed; it is copied here, on the window's thread.
     use_future(move || {
@@ -234,7 +242,11 @@ fn SettingsPanel(state: State) -> Element {
                 Separator {}
                 SwitchRow {
                     label: "Show hidden files",
-                    title: "Files whose name starts with \".\" or that are marked hidden/system in Windows.",
+                    title: if cfg!(windows) {
+                        "Files whose name starts with \".\" or that are marked hidden/system in Windows."
+                    } else {
+                        "Files and folders whose name starts with \".\"."
+                    },
                     checked: state.show_hidden,
                     onchange: move |on| {
                         state.show_hidden.clone().set(on);
@@ -310,6 +322,7 @@ fn SwitchRow(
     }
 }
 
+#[cfg(windows)]
 #[component]
 fn FirewallSection(state: State) -> Element {
     let port = state.valid_port();
@@ -398,6 +411,71 @@ fn FirewallSection(state: State) -> Element {
                         p { class: "text-xs text-destructive", "{message}" }
                     },
                     None => rsx! {},
+                }
+            }
+        }
+    }
+}
+
+/// Changing the firewall needs root on Linux, so this shows the command instead of running it.
+#[cfg(not(windows))]
+#[component]
+fn FirewallSection(state: State) -> Element {
+    use firewall::Status;
+
+    let port = use_memo(move || state.valid_port());
+    let mut status = use_resource(move || {
+        let port = port();
+        async move { spawn_blocking(move || port.map(firewall::check)).await.ok().flatten() }
+    });
+    let Some(port) = port() else { return rsx! {} };
+    let current = status.read().clone().flatten();
+    let (icon, color, text) = match &current {
+        None => (IconType::ShieldAlert, "text-muted-foreground", String::new()),
+        Some(Status::Inactive) => {
+            (IconType::ShieldCheck, "text-success", "No active firewall (ufw or firewalld) was found".into())
+        }
+        Some(Status::Allowed) => {
+            (IconType::ShieldCheck, "text-success", format!("Port {port} is allowed in firewalld"))
+        }
+        Some(Status::Active { name, .. }) => (
+            IconType::ShieldAlert,
+            "text-warning-dark",
+            format!("{name} is active. If other devices cannot connect, allow port {port} with this command:"),
+        ),
+    };
+
+    rsx! {
+        section { class: "flex gap-3",
+            // The key replaces the icon when the status changes: its class is only read once.
+            span { key: "{color}", class: "mt-0.5 {color}",
+                Icon { icon, class: "size-4.5" }
+            }
+            div { class: "flex min-w-0 flex-1 flex-col gap-2.5",
+                div { class: "flex flex-col gap-0.5",
+                    h2 { class: "text-sm font-medium", "Firewall" }
+                    if current.is_none() {
+                        p { class: "flex items-center gap-2 text-xs text-muted-foreground",
+                            Spinner { class: "size-3.5" }
+                            "Checking the firewall..."
+                        }
+                    } else {
+                        p { class: "text-xs text-muted-foreground wrap-anywhere", "{text}" }
+                    }
+                }
+                if let Some(Status::Active { command, .. }) = current {
+                    p { class: "font-mono text-xs wrap-anywhere select-text", "{command}" }
+                    div { class: "flex flex-wrap gap-2",
+                        CopyButton { key: "{command}", text: command, small: true }
+                        Button {
+                            variant: ButtonVariant::Ghost,
+                            size: ButtonSize::IconSm,
+                            aria_label: "Check the firewall again",
+                            title: "Check again",
+                            onclick: move |_| status.restart(),
+                            Icon { icon: IconType::RefreshCw, class: "size-4" }
+                        }
+                    }
                 }
             }
         }
@@ -497,14 +575,26 @@ fn CopyButton(text: String, #[props(default)] small: bool) -> Element {
             variant,
             size,
             onclick: move |_| {
-                let done = arboard::Clipboard::new().and_then(|mut c| c.set_text(text.clone()));
-                copied.set(done.is_ok());
+                copied.set(copy_text(&text));
             },
             onmouseleave: move |_| copied.set(false),
             Icon { icon, class: "size-4" }
             "{label}"
         }
     }
+}
+
+#[cfg(windows)]
+fn copy_text(text: &str) -> bool {
+    arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).is_ok()
+}
+
+/// On Linux the program that copied has to keep the text available. GTK does that while the
+/// window is open, on both X11 and Wayland.
+#[cfg(not(windows))]
+fn copy_text(text: &str) -> bool {
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(text);
+    true
 }
 
 #[component]

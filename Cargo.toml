@@ -1,12 +1,10 @@
 [package]
 name = "folder-server"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "Share a folder on your local network from a small Windows app"
+description = "Share a folder on your local network from a small desktop app"
 
 [dependencies]
-arboard = { version = "3", default-features = false }
-base64 = "0.23.1"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 dioxus = { version = "0.7.10", default-features = false, features = ["desktop", "launch", "macro", "html", "hooks", "signals"] }
 dioxus-ssr = "0.7.10"
@@ -20,6 +18,16 @@ rfd = "0.18.0"
 tiny_http = "0.12.0"
 tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
 tw_merge = "0.1.22"
+
+[target.'cfg(windows)'.dependencies]
+arboard = { version = "3", default-features = false }
+base64 = "0.23.1"
+
+[target.'cfg(not(windows))'.dependencies]
+gtk = "0.18"
+
+[patch.crates-io]
+libxdo = { path = "vendor/libxdo" }
 
 [profile.release]
 opt-level = 3

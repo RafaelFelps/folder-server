@@ -1,0 +1,14 @@
+This file makes Folder Server portable: settings and browser data are kept in the
+"data" folder next to the folder-server program instead of in your home folder.
+Keep it next to folder-server. To remove the app, delete this folder.
+
+Open it with a double click or, in a terminal, with ./folder-server
+
+It uses the WebKitGTK library of your system. If it does not open, install it with:
+
+  Debian, Ubuntu, Mint   sudo apt install libwebkit2gtk-4.1-0
+  Fedora                 sudo dnf install webkit2gtk4.1
+  Arch, Manjaro          sudo pacman -S webkit2gtk-4.1
+  openSUSE               sudo zypper install libwebkit2gtk-4_1-0
+
+It needs glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36 or newer).

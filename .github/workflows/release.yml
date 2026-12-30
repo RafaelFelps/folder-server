@@ -1,5 +1,5 @@
-# Builds and tests the installer and the portable zip. On main, publishes them as a release when
-# the version in Cargo.toml does not have one yet.
+# Builds and tests the release files for Windows and Linux. On main, publishes them as a release
+# when the version in Cargo.toml does not have one yet.
 name: Release
 
 on:
@@ -14,7 +14,7 @@ concurrency:
   group: release-${{ github.ref }}
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -33,13 +33,51 @@ jobs:
         run: .\scripts\test_package.ps1
       - uses: actions/upload-artifact@v7
         with:
-          name: folder-server
+          name: folder-server-windows
           path: dist/*
           if-no-files-found: error
 
+  linux:
+    # The oldest supported Ubuntu: the files run on systems with the same or a newer glibc.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Install the libraries
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
+      - name: Run the tests
+        run: cargo test --release --locked
+      - name: Build the package and the portable version
+        run: ./package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folder-server-linux
+          path: dist/*
+          if-no-files-found: error
+
+  linux-test:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: folder-server-linux
+          path: dist
+      - name: Install the test tools
+        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool
+      - name: Install, open and remove
+        run: ./scripts/test_package.sh
+
   publish:
     if: github.event_name == 'push'
-    needs: build
+    needs: [windows, linux, linux-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -49,7 +87,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: folder-server
+          pattern: folder-server-*
+          merge-multiple: true
           path: dist
       - name: Publish the release
         run: |
@@ -60,6 +99,8 @@ jobs:
             exit 0
           fi
           cat > notes.md <<EOF
+          ### Windows
+
           For 64-bit Windows 10 or 11. No administrator rights needed.
 
           | File | Use |
@@ -68,6 +109,15 @@ jobs:
           | \`folder-server-$version-portable.zip\` | Extract and run \`folder-server.exe\`; settings stay in the same folder |
 
           The files are not digitally signed. If Windows SmartScreen shows a warning, choose **More info > Run anyway**.
+
+          ### Linux
+
+          For 64-bit (x86_64) systems with glibc 2.35 or later, such as Ubuntu 22.04 and Debian 12.
+
+          | File | Use |
+          | --- | --- |
+          | \`folder-server-$version-linux-amd64.deb\` | Debian, Ubuntu, Mint: \`sudo apt install ./folder-server-$version-linux-amd64.deb\` |
+          | \`folder-server-$version-linux-portable.tar.gz\` | Other distributions: extract and run \`folder-server\`; needs WebKitGTK 4.1 (see \`portable.txt\`) |
           EOF
           gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Folder Server $version" \
             --notes-file notes.md --generate-notes

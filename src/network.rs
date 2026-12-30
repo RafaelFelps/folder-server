@@ -39,11 +39,36 @@ fn score(name: &str, ip: Ipv4Addr) -> i32 {
     const VIRTUAL: [&str; 11] = [
         "vethernet", "wsl", "hyper-v", "virtual", "vmware", "vbox", "nord", "vpn", "tailscale", "zerotier", "docker",
     ];
-    if VIRTUAL.iter().any(|v| n.contains(v)) {
+    // Names Linux gives to bridges, containers, virtual machines and VPNs.
+    const VIRTUAL_PREFIX: [&str; 9] = ["br-", "virbr", "veth", "tun", "tap", "wg", "lxc", "lxd", "podman"];
+    if VIRTUAL.iter().any(|v| n.contains(v)) || VIRTUAL_PREFIX.iter().any(|v| n.starts_with(v)) {
         s -= 100;
     }
-    if n.contains("wi-fi") || n.contains("wifi") || n.contains("wlan") || n.contains("ethernet") {
+    if n.contains("wi-fi") || n.contains("wifi") || n.contains("wlan") || n.contains("ethernet") || is_linux_lan(&n) {
         s += 5;
     }
     s
+}
+
+/// Cable and Wi-Fi names on Linux: eth0, enp3s0, eno1, wlp2s0...
+fn is_linux_lan(name: &str) -> bool {
+    ["eth", "en", "wl"].iter().any(|p| name.starts_with(p)) && name.ends_with(|c: char| c.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn real_adapters_come_first() {
+        let lan = score("enp3s0", Ipv4Addr::new(10, 0, 0, 5));
+        for (name, ip) in [
+            ("docker0", [172, 17, 0, 1]),
+            ("br-1a2b3c", [172, 18, 0, 1]),
+            ("virbr0", [192, 168, 122, 1]),
+            ("tun0", [10, 8, 0, 2]),
+        ] {
+            assert!(score(name, ip.into()) < lan, "{name}");
+        }
+    }
 }
