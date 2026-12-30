@@ -13,6 +13,8 @@ mod server;
 mod ui;
 
 use dioxus::desktop::tao::window::Icon;
+#[cfg(not(windows))]
+use dioxus::desktop::tao::window::Theme;
 use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
 use dioxus::prelude::*;
 
@@ -28,6 +30,8 @@ fn main() {
         .with_window_icon(icon)
         .with_inner_size(LogicalSize::new(980.0, 660.0))
         .with_min_inner_size(LogicalSize::new(800.0, 480.0));
+    #[cfg(not(windows))]
+    let window = if gnome_prefers_dark() { window.with_theme(Some(Theme::Dark)) } else { window };
     let mut config = Config::new()
         .with_window(window)
         .with_menu(None)
@@ -58,4 +62,18 @@ fn prepare_webkit() {
         // SAFETY: called at the start of main, before any other thread exists.
         unsafe { std::env::set_var(name, value) };
     }
+}
+
+/// The dark style of recent GNOME versions, which GTK 3 programs do not follow by themselves.
+#[cfg(not(windows))]
+fn gnome_prefers_dark() -> bool {
+    use gtk::gio::prelude::SettingsExt;
+    use gtk::gio::{Settings, SettingsSchemaSource};
+
+    const SCHEMA: &str = "org.gnome.desktop.interface";
+    const KEY: &str = "color-scheme";
+    // Asking for a schema or key that is not installed would abort the program.
+    SettingsSchemaSource::default()
+        .and_then(|source| source.lookup(SCHEMA, true))
+        .is_some_and(|schema| schema.has_key(KEY) && Settings::new(SCHEMA).string(KEY) == "prefer-dark")
 }
