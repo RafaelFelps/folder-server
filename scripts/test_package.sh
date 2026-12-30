@@ -60,7 +60,8 @@ tar -xzf "$tarball" -C "$work"
 opens "$work/folder-server/folder-server"
 [ -d "$work/folder-server/data/webview" ] || fail 'browser data stays in the portable folder'
 ok 'browser data stays in the portable folder'
-[ -z "$(find "$work/home" -iname '*folder-server*')" ] || fail 'nothing of the app is written to the home folder'
+leftovers=$(find "$work/home" -ipath '*folder-server*')
+[ -z "$leftovers" ] || fail "nothing of the app is written to the home folder: $leftovers"
 ok 'nothing of the app is written to the home folder'
 close
 
