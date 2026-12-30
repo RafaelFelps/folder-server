@@ -1,0 +1,6 @@
+[package]
+name = "libxdo"
+version = "0.6.0"
+edition = "2024"
+description = "Stand-in for the libxdo crate, without the native library"
+publish = false

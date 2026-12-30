@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Folder Server
+Comment=Share a folder on your local network
+Comment[pt_BR]=Compartilhe uma pasta na sua rede local
+Exec=folder-server
+Icon=folder-server
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=share;files;http;server;
+StartupWMClass=folder-server
